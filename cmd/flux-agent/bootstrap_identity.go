@@ -34,6 +34,7 @@ type nodeIdentity struct {
 	PlacementSource          string            `json:"placement_source,omitempty"`
 	PlacementIPs             []string          `json:"placement_ips,omitempty"`
 	PlacementArmed           bool              `json:"placement_armed,omitempty"`
+	PlacementCovered         []string          `json:"placement_covered,omitempty"`
 	BootstrapProtocol        int               `json:"bootstrap_protocol,omitempty"`
 	BootstrapEtcdEmpty       bool              `json:"bootstrap_etcd_empty,omitempty"`
 	RememberedSystemID       string            `json:"remembered_system_id,omitempty"`
@@ -212,6 +213,11 @@ func writeIdentityResponse(w http.ResponseWriter, cfg *config.Config, r *http.Re
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	identity := localNodeIdentity(cfg)
+	if identity.PlacementArmed && identity.IdentityError == "" && identity.PostgresSystemIdentifier != "" {
+		if cohort, ok := readPlacementCohort(cfg, identity.PostgresSystemIdentifier); ok {
+			identity.PlacementCovered = cohort.Covered
+		}
+	}
 	if r.Header.Get("X-Flux-Join-Probe") == "1" {
 		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 		identity.Join = localReplacementProof(ctx, cfg, identity)

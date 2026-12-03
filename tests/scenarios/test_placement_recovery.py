@@ -61,6 +61,7 @@ def client_view(mock_api, ip, ips):
         requests.put(path, json={"nodes": [{"ip": entry} for entry in ips]}, timeout=10).raise_for_status()
 
 
+@pytest.mark.timeout(900)
 def test_rollout_then_automatic_majority_replacement(cluster, mock_api, project_dir, compose_cmd,
                                                       upgrade_images, rolling_spec, pg_password, request):
     _, new_image = upgrade_images
@@ -113,15 +114,15 @@ def test_rollout_then_automatic_majority_replacement(cluster, mock_api, project_
             cur.execute("UPDATE placement_sentinel SET value = value")
             assert cur.rowcount == 1
 
-    replacements = list(EXTRA_NODES)
+    replacements = ["test-node4", "test-node5"]
     fresh_ips = [EXTRA_NODES[name].ip for name in replacements]
     current = [BASE_NODES[survivor_name].ip, *fresh_ips]
     mock_api.set_nodes(current)
     # The first replacement temporarily sees a complete but conflicting API view.
     client_view(mock_api, fresh_ips[0], [current[0], former_ip, fresh_ips[0]])
 
-    def former_members_fenced():
-        for name in former_names:
+    def members_fenced(removed):
+        for name in removed:
             container = cluster._container(name)
             container.reload()
             if container.status == "running":
@@ -136,7 +137,7 @@ def test_rollout_then_automatic_majority_replacement(cluster, mock_api, project_
                 return False
         return True
 
-    wait_until(former_members_fenced, "removed placements retained service eligibility")
+    wait_until(lambda: members_fenced(former_names), "removed placements retained service eligibility")
     for conn in sessions:
         with pytest.raises(psycopg2.OperationalError):
             with conn.cursor() as cur:
@@ -162,20 +163,48 @@ def test_rollout_then_automatic_majority_replacement(cluster, mock_api, project_
     client_view(mock_api, former_ip, initial_ips)
     for name in former_names:
         cluster._container(name).restart(timeout=10)
-    wait_until(former_members_fenced, "former placement restarted PostgreSQL or etcd")
+    wait_until(lambda: members_fenced(former_names), "former placement restarted PostgreSQL or etcd")
     # Exclude original nodes from the readiness count. They no longer own votes.
     cluster.wait_for_healthy(timeout=300)
     for name in [survivor_name, *replacements]:
         assert cluster.get_pg_system_id(name) == system_id
 
     # A PostgreSQL status snapshot can predate voter promotion.
-    def all_voters():
+    def all_voters(node, ips):
         try:
-            members = cluster.etcd_cmd(survivor_name, "member", "list", retries=1).splitlines()
+            members = cluster.etcd_cmd(node, "member", "list", retries=1).splitlines()
         except RuntimeError:
             return False
         return len(members) == 3 and all(line.endswith(", false") for line in members) and all(
-            any(f"https://{ip}:2380" in line for line in members) for ip in current)
-    wait_until(all_voters, "recovery did not rebuild the three-member voting cluster")
+            any(f"https://{ip}:2380" in line for line in members) for ip in ips)
+    wait_until(lambda: all_voters(survivor_name, current),
+               "recovery did not rebuild the three-member voting cluster")
     assert cluster.exec_sql("SELECT value FROM placement_sentinel") == [("retained",)]
     print("Recovered three voters, the original PostgreSQL system ID, and the sentinel.", flush=True)
+
+    # Lose the original survivor this time. The sole surviving replacement
+    # inherited the old address history when it cloned PGDATA. It must also
+    # have learned the previous cohort's fencing evidence while quorum held.
+    second_survivor = replacements[0]
+    second_ip = fresh_ips[0]
+
+    def learned_previous_cutoffs():
+        result = cluster._container(second_survivor).exec_run(["cat", COHORT])
+        return result.exit_code == 0 and set(initial_ips).issubset(json.loads(result.output)["covered"])
+
+    wait_until(learned_previous_cutoffs, "replacement did not inherit historical fencing evidence")
+    second_replacements = ["test-node6", "test-node7"]
+    second_view = [second_ip, *(EXTRA_NODES[name].ip for name in second_replacements)]
+    mock_api.set_nodes(second_view)
+    second_former = [survivor_name, replacements[1]]
+    wait_until(lambda: members_fenced(second_former), "second set of former members did not fence")
+    for name in second_replacements:
+        cluster.spawn_fresh_node(name, base_env_from=second_survivor,
+                                 unset_env=("EXPECTED_POSTGRES_SYSTEM_ID",))
+    cluster.wait_for_healthy(timeout=300)
+    wait_until(lambda: all_voters(second_survivor, second_view),
+               "second recovery did not rebuild the three-member voting cluster")
+    for name in [second_survivor, *second_replacements]:
+        assert cluster.get_pg_system_id(name) == system_id
+    assert cluster.exec_sql("SELECT value FROM placement_sentinel") == [("retained",)]
+    print("A replacement survived a second majority loss and recovered the original database.", flush=True)

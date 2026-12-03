@@ -64,7 +64,9 @@ func rememberPlacementCohort(cfg *config.Config, ec *etcdmgr.Client, members []e
 		return
 	}
 	previous, known := readPlacementCohort(cfg, id)
-	if known && equalStrings(previous.Voters, voters) {
+	remembered := otherIPsFromInitialCluster(cfg.EtcdInitialCluster, "")
+	knownCutoffs := unionIPs(previous.Covered, splitCSV(cfg.RetiredClusterIPs))
+	if known && equalStrings(previous.Voters, voters) && equalStrings(unionIPs(knownCutoffs, remembered), knownCutoffs) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.BootstrapPeerProbeTimeout+1)*time.Second)
@@ -78,6 +80,7 @@ func rememberPlacementCohort(cfg *config.Config, ec *etcdmgr.Client, members []e
 			peers = append(peers, ip)
 		}
 	}
+	covered := unionIPs(previous.Covered, voters)
 	for _, result := range probeAllPeerIdentities(ctx, cfg, peers) {
 		p := result.Identity
 		if result.Err != nil || !p.PlacementArmed || !matchesPlacementView(cfg, p, voters) ||
@@ -85,6 +88,9 @@ func rememberPlacementCohort(cfg *config.Config, ec *etcdmgr.Client, members []e
 			p.NodeName != nodeNameFromIP(result.IP) || p.PostgresSystemIdentifier != id || p.IdentityError != "" {
 			return
 		}
+		// Inherit earlier cutoff evidence from authenticated members of the
+		// live quorum so a newly cloned voter can survive the next incident.
+		covered = unionIPs(covered, p.PlacementCovered)
 	}
 	current, ok := readPlacementView()
 	if !ok || !current.Armed || current.Since != view.Since || !equalStrings(current.IPs, voters) {
@@ -93,7 +99,10 @@ func rememberPlacementCohort(cfg *config.Config, ec *etcdmgr.Client, members []e
 	cohort := placementCohort{
 		Protocol: placementProtocol, Source: placementSource(cfg),
 		App: cfg.AppName, Scope: cfg.PatroniScope, SystemID: id, Voters: voters,
-		Covered: unionIPs(previous.Covered, voters),
+		Covered: covered,
+	}
+	if known && equalStrings(previous.Voters, cohort.Voters) && equalStrings(previous.Covered, cohort.Covered) {
+		return
 	}
 	data, err := json.Marshal(cohort)
 	if err == nil {
