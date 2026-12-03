@@ -131,6 +131,13 @@ func TestEtcdStatePreservesWALWithoutSnapshot(t *testing.T) {
 	if err := archiveEtcdData(dir); err != nil {
 		t.Fatal(err)
 	}
+	metadataOnly := t.TempDir()
+	if err := os.WriteFile(filepath.Join(metadataOnly, filepath.Base(placementCohortFile)), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if etcdDataDirectoryIsFresh(metadataOnly) || !etcdRecoveryDataEmpty(metadataOnly) {
+		t.Fatal("cohort metadata must block database creation without counting as live Raft state")
+	}
 	if !etcdRecoveryDataEmpty(dir) {
 		t.Fatal("inactive archived WAL incorrectly blocks control-plane recovery")
 	}

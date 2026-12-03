@@ -177,6 +177,10 @@ func runReconcile(cfg *config.Config, fc *fluxapi.Client, sslOpts []string,
 		return
 	}
 
+	if hasQuorum {
+		rememberPlacementCohort(cfg, ec, members)
+	}
+
 	// Preserve committed peers even when the initial Flux view was incomplete
 	// during migration from a release without durable membership history.
 	known := unionIPs(candidateIPs(cfg), membersIPs(members, cfg.HostEtcdClientPort))
