@@ -102,4 +102,4 @@ EXPOSE 5432 5433 8008 2379 2380
 # created above or replace them with root-owned mount points. Recreate the
 # Supervisor log directory and make the configured backup directory writable by
 # the postgres user before init or Supervisor starts.
-CMD ["/bin/bash", "-c", "mkdir -p /var/log/supervisor && install -d -o postgres -g postgres -m 0700 \"${BACKUP_DIR:-/var/lib/postgresql/backups}\" && /app/flux-agent init && exec supervisord -n"]
+CMD ["/bin/bash", "-c", "mkdir -p /var/log/supervisor && install -d -o postgres -g postgres -m 0700 \"${BACKUP_DIR:-/var/lib/postgresql/backups}\" && /app/flux-agent init && exec /app/flux-agent supervise"]

@@ -30,6 +30,11 @@ const clusterIdentityPath = "/cluster-identity"
 // serves it even while Patroni is unavailable, so bootstrap and recovery can
 // distinguish empty placements from preserved data that cannot currently start.
 type nodeIdentity struct {
+	PlacementProtocol        int               `json:"placement_protocol,omitempty"`
+	PlacementSource          string            `json:"placement_source,omitempty"`
+	PlacementIPs             []string          `json:"placement_ips,omitempty"`
+	PlacementArmed           bool              `json:"placement_armed,omitempty"`
+	PlacementCovered         []string          `json:"placement_covered,omitempty"`
 	BootstrapProtocol        int               `json:"bootstrap_protocol,omitempty"`
 	BootstrapEtcdEmpty       bool              `json:"bootstrap_etcd_empty,omitempty"`
 	RememberedSystemID       string            `json:"remembered_system_id,omitempty"`
@@ -71,6 +76,10 @@ func localNodeIdentity(cfg *config.Config) nodeIdentity {
 		PGDataEmpty:        directoryIsEmpty("/var/lib/postgresql/data"),
 		EtcdDataEmpty:      etcdRecoveryDataEmpty("/var/lib/etcd"),
 		MembershipView:     membershipNames(cfg.EtcdInitialCluster),
+	}
+	if view, ok := readPlacementView(); ok && containsString(view.IPs, cfg.MyIP) {
+		identity.PlacementProtocol, identity.PlacementSource = placementProtocol, placementSource(cfg)
+		identity.PlacementIPs, identity.PlacementArmed = view.IPs, view.Armed
 	}
 	if identity.PGDataEmpty {
 		identity.PostgresListening = postgresListening(cfg)
@@ -204,6 +213,11 @@ func writeIdentityResponse(w http.ResponseWriter, cfg *config.Config, r *http.Re
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	identity := localNodeIdentity(cfg)
+	if identity.PlacementArmed && identity.IdentityError == "" && identity.PostgresSystemIdentifier != "" {
+		if cohort, ok := readPlacementCohort(cfg, identity.PostgresSystemIdentifier); ok {
+			identity.PlacementCovered = cohort.Covered
+		}
+	}
 	if r.Header.Get("X-Flux-Join-Probe") == "1" {
 		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 		identity.Join = localReplacementProof(ctx, cfg, identity)
@@ -546,6 +560,15 @@ func confirmRecoveryAuthorityWithPeers(cfg *config.Config) (recoveryAuthority, b
 	var confirmed recoveryAuthority
 	for cycle := 1; cycle <= cycles; cycle++ {
 		authority, ok, reason := discoverRecoveryAuthority(cfg)
+		if !ok {
+			var placementReason string
+			authority, ok, placementReason = discoverPlacementRecovery(cfg)
+			if ok {
+				pkglog.Infof("%s", placementReason)
+			} else {
+				reason += "; automatic retirement: " + placementReason
+			}
+		}
 		if !ok {
 			return recoveryAuthority{}, false, reason
 		}

@@ -44,6 +44,8 @@ func main() {
 		runPatroniStart()
 	case "verify-promotion":
 		runVerifyPromotion()
+	case "supervise":
+		runSupervise()
 	case "init":
 		runInit(os.Args[2:])
 	case "etcd-start":

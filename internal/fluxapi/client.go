@@ -27,6 +27,7 @@ func (c *Client) InstanceCount(ctx context.Context, appName string) (int, error)
 	if err != nil {
 		return 0, err
 	}
+	req.Header.Set("Cache-Control", "no-cache")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return 0, err
@@ -76,12 +77,13 @@ func (c *Client) ListIPs(ctx context.Context, appName string) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("Cache-Control", "no-cache")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +93,9 @@ func (c *Client) ListIPs(ctx context.Context, appName string) ([]string, error) 
 	var parsed appLocationResp
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, fmt.Errorf("flux api: decode: %w (body=%s)", err, string(body))
+	}
+	if parsed.Status != "" && parsed.Status != "success" {
+		return nil, fmt.Errorf("flux API returned location status %q", parsed.Status)
 	}
 	seen := map[string]bool{}
 	out := []string{}

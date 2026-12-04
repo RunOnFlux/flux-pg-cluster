@@ -141,6 +141,44 @@ An epoch file or a system ID alone cannot fence an old primary. This policy
 therefore sacrifices automatic minority recovery when former writers cannot
 be accounted for. Ordinary quorum-backed Patroni failover remains automatic.
 
+## Automatic recovery from Flux placement replacement
+
+Deploy the updated image one node at a time and verify healthy PostgreSQL
+replication and etcd quorum after each replacement. To use the Flux placement
+list as retirement authority, set `FLUX_PLACEMENT_RECOVERY=true` consistently.
+Use the image's default command in a private PID namespace so the guard owns
+the container lifecycle. `DEAD_CLUSTER_RECOVERY=false` still disables rebuilding.
+The agent records an eligible voting cohort only while etcd has quorum and
+every voter independently reports that it enforces the same placement protocol.
+A mixed-version cluster keeps its ordinary failover and join paths. A missing
+enrollment keeps automatic retirement blocked.
+
+An enrolled container's PID 1 stops its PostgreSQL and etcd processes if Flux
+excludes the node from a stable, complete list or it cannot renew its 45-second
+placement lease. Nodes still listed during a rolling update can renew even if
+the list is incomplete. Loss of API access can interrupt service. When the guard
+records retirement, the old volume is preserved and quarantined on restart.
+Removing the environment variable does not disable a guard already recorded on
+a volume. Do not downgrade an enrolled voter to an image that ignores the
+guard while relying on automatic retirement. Leave a quarantined volume intact
+for diagnosis or an explicit restore. Replacements normally join on fresh
+volumes.
+
+Recovery requires a stable, complete replacement list from the configured Flux
+API, independently confirmed by the new instances for the same app. The agent
+waits out the former members' leases, refuses if a former placement still
+responds, and requires one surviving member of the recorded cohort with the
+original PostgreSQL identity and readable WAL position. The new placements
+must report empty storage. The existing recovery path then rebuilds etcd and
+replicas clone the surviving database. No new PostgreSQL database is initialized.
+
+Enable this policy only where the configured Flux API reliably stops listing
+retired placements for all participants. A partitioned old member that keeps
+receiving a contradictory, complete list can continue renewing its lease.
+Discovery agreement among the new placements cannot detect permanently
+conflicting responses on the old side. This policy does not recover writes
+that never reached the survivor, so maintain independently stored backups.
+
 ## Backups
 
 Persist both PGDATA and `/var/lib/etcd`. Replication and local dump files do not

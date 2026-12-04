@@ -28,6 +28,8 @@ BASE_NODES = {
 EXTRA_NODES = {
     "test-node4": NodeConfig("test-node4", "172.20.0.13"),
     "test-node5": NodeConfig("test-node5", "172.20.0.14"),
+    "test-node6": NodeConfig("test-node6", "172.20.0.15"),
+    "test-node7": NodeConfig("test-node7", "172.20.0.16"),
 }
 
 NETWORK_NAME = "flux-pg-cluster_cluster_network"

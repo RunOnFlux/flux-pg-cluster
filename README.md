@@ -1,5 +1,5 @@
 # Flux PostgreSQL Cluster
-![Version](https://img.shields.io/badge/version-1.5.4-blue.svg)
+![Version](https://img.shields.io/badge/version-1.5.5-blue.svg)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14-blue.svg)
 ![Patroni](https://img.shields.io/badge/Patroni-latest-green.svg)
 ![Docker](https://img.shields.io/badge/Docker-required-blue.svg)
@@ -178,6 +178,7 @@ Key Points:
 | `ALLOW_ANY_NODE_BOOTSTRAP` | Deprecated compatibility setting; cannot authorize initdb. | `false` |
 | `AUTO_BOOTSTRAP_IF_FRESH` | Opt in to new database creation when all declared instances repeatedly authenticate strictly empty PGDATA and fresh etcd state, with no identity pin/history. Also permits a new database after total volume/identity loss; backups are operator-managed. | `false` |
 | `DEAD_CLUSTER_RECOVERY` | Allow rebuilding DCS around pinned, preserved PGDATA after repeated unanimous evidence from all remembered active peers. Unknown/unreachable former peers block recovery until the operator fences and retires them. Does not authorize initdb. | `true` |
+| `FLUX_PLACEMENT_RECOVERY` | Opt into automatic majority replacement using the Flux placement list and an enforced write cutoff. Requires a complete, authoritative placement view and all old voters enrolled before failure. | `false` |
 | `ALLOW_PG_DATA_WIPE` | Deprecated compatibility setting; mismatched PGDATA is preserved even when this is true. Operator-verified replacement is manual. | `false` |
 | `ETCD_JOIN_MAX_RETRIES` | Peer-join attempts made by the deterministic candidate before evaluating bootstrap. Non-candidates wait at least 60 attempts and never bootstrap themselves. | `12` |
 | `ETCD_JOIN_RETRY_DELAY_SECONDS` | Delay between peer-join retries | `10` |
@@ -432,6 +433,9 @@ pytest tests/ -v --postgres-major=15
 
 # Optional rolling security-build upgrade from a previous safety-enabled etcd 3.5 image
 pytest tests/scenarios/test_package_upgrade.py -v --upgrade-from-image=OLD_IMAGE
+
+# Automatic placement recovery after a staggered upgrade using the mock Flux API
+pytest tests/scenarios/test_placement_recovery.py -v --upgrade-from-image=OLD_IMAGE
 
 # Optional rollout from an actual pre-safety, auto-bootstrap deployment
 pytest tests/scenarios/test_unpinned_replacement.py -v --legacy-from-image=LEGACY_IMAGE

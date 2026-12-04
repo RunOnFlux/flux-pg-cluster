@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 
@@ -13,6 +13,7 @@ app = FastAPI()
 
 _state: dict[str, Any] = {
     "nodes": [],
+    "client_nodes": {},
     "delay_ms": 0,
     "error": False,
     "error_status": 500,
@@ -53,11 +54,12 @@ async def load_initial_nodes() -> None:
 
 
 @app.get("/apps/location/{app_name}")
-async def app_location(app_name: str) -> dict[str, Any]:
+async def app_location(app_name: str, request: Request) -> dict[str, Any]:
     await asyncio.sleep(_state["delay_ms"] / 1000)
     if _state["error"]:
         raise HTTPException(status_code=_state["error_status"], detail="mock API error")
-    return {"status": "success", "data": copy.deepcopy(_state["nodes"])}
+    nodes = _state["client_nodes"].get(request.client.host, _state["nodes"])
+    return {"status": "success", "data": copy.deepcopy(nodes)}
 
 
 @app.get("/apps/appspecifications/{app_name}")
@@ -72,6 +74,18 @@ async def app_specifications(app_name: str) -> dict[str, Any]:
 async def set_nodes(payload: NodesPayload) -> dict[str, Any]:
     _state["nodes"] = copy.deepcopy(payload.nodes)
     return {"status": "ok", "nodes": copy.deepcopy(_state["nodes"])}
+
+
+@app.put("/admin/client-nodes/{ip}")
+async def set_client_nodes(ip: str, payload: NodesPayload) -> dict[str, str]:
+    _state["client_nodes"][ip] = copy.deepcopy(payload.nodes)
+    return {"status": "ok"}
+
+
+@app.delete("/admin/client-nodes/{ip}")
+async def reset_client_nodes(ip: str) -> dict[str, str]:
+    _state["client_nodes"].pop(ip, None)
+    return {"status": "ok"}
 
 
 @app.post("/admin/set-delay")
@@ -94,6 +108,7 @@ async def set_error(payload: ErrorPayload) -> dict[str, Any]:
 @app.post("/admin/reset")
 async def reset_state() -> dict[str, Any]:
     _state["nodes"] = copy.deepcopy(_initial_nodes)
+    _state["client_nodes"].clear()
     _state["delay_ms"] = 0
     _state["error"] = False
     _state["error_status"] = 500
