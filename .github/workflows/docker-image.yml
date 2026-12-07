@@ -21,6 +21,8 @@ jobs:
             tag_suffix: ""
           - postgres_major: "15"
             tag_suffix: "-pg15"
+          - postgres_major: "18"
+            tag_suffix: "-pg18"
     steps:
       - name: Check out the repo
         uses: actions/checkout@v7.0.1

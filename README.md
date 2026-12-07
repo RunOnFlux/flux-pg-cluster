@@ -20,12 +20,14 @@ This project creates a self-configuring, highly-available PostgreSQL cluster tha
 | `dev` | `development` | 14 |
 | `latest-pg15` | `master` | 15 |
 | `dev-pg15` | `development` | 15 |
+| `latest-pg18` | `master` | 18 |
+| `dev-pg18` | `development` | 18 |
 
-Use `latest` / `dev` for existing PostgreSQL 14 clusters. Use `latest-pg15` / `dev-pg15` only for **new** clusters with fresh volumes — do not swap tags on existing PG 14 data directories.
+Choose the tag that matches your cluster's PostgreSQL major. For a new PostgreSQL 18 deployment, use `latest-pg18` with fresh PostgreSQL and etcd volumes. To migrate an existing cluster, take a verified logical backup, restore it into a fresh cluster, validate the restored data, and then switch application traffic. Stop application writes before taking the final dump for cutover.
 
 ### pgvector
 
-The PostgreSQL 14 and 15 images include the
+The PostgreSQL images include the
 [pgvector](https://github.com/pgvector/pgvector) server extension. It is
 installed on every HA node but is not enabled automatically, so upgrading an
 existing cluster does not modify any database. After every node has been
@@ -95,8 +97,7 @@ Key Points:
 1. **Deploy on Flux**:
   - Log in to home.runonflux.io and navigate to Applications > Register New App.
   - Add a component for PostgreSQL.
-  - Use the official Docker image: `runonflux/flux-pg-cluster:latest` (PostgreSQL 14).
-  - For PostgreSQL 15, use `runonflux/flux-pg-cluster:pg15` with **fresh volumes** on all nodes.
+  - For new clusters, use `runonflux/flux-pg-cluster:latest-pg18` with fresh volumes on all nodes. For an existing cluster, use the [tag for its PostgreSQL major](#docker-image-tags).
   - Add persistent Container Data for PostgreSQL at `/var/lib/postgresql/data`.
   - Add persistent Container Data for etcd at `/var/lib/etcd`. Without this,
     a simultaneous replacement or restart of all instances loses the complete
@@ -296,10 +297,15 @@ Set `BACKUP_ENABLED=true` to run the built-in logical-backup agent. Behaviour:
 
 > **Required for durable built-in backups:** when creating the Flux app, add `/var/lib/postgresql/backups` as persistent Container Data. Persisting `/var/lib/postgresql/data` does **not** cover this sibling directory. Without a separate persistent or off-node destination, backup files are lost when the container is replaced or rescheduled. For point-in-time recovery beyond a daily dump, layer on continuous WAL archiving (pgBackRest / WAL-G).
 
-**Restore** from a dump (on a fresh primary):
+**Restore** into a fresh, isolated target initialized with a superuser name
+absent from the dump, such as `restore_admin`. The agent's dump drops and
+recreates roles and databases. Start the restore connected to the `postgres`
+database so the script can rebuild `template1` before reconnecting.
 
 ```bash
-gunzip -c /var/lib/postgresql/backups/pgdumpall-<TS>.sql.gz | psql -h 127.0.0.1 -p 5432 -U postgres
+set -o pipefail
+gunzip -c /path/to/pgdumpall-TIMESTAMP.sql.gz \
+  | psql -X -v ON_ERROR_STOP=1 -h RESTORE_HOST -p 5432 -U restore_admin -d postgres
 ```
 
 ### Access PostgreSQL
@@ -431,6 +437,9 @@ pytest tests/scenarios/test_automatic_bootstrap.py -v
 # Exercise the PostgreSQL 15 variant, including explicit creation and recovery
 pytest tests/ -v --postgres-major=15
 
+# Exercise the PostgreSQL 18 variant
+pytest tests/ -v --postgres-major=18
+
 # Optional rolling security-build upgrade from a previous safety-enabled etcd 3.5 image
 pytest tests/scenarios/test_package_upgrade.py -v --upgrade-from-image=OLD_IMAGE
 
@@ -447,7 +456,7 @@ pytest tests/scenarios/test_ec2_late_api_registration.py -v
 pytest tests/scenarios/test_ec3_majority_replacement.py -v
 ```
 
-Recovery scenarios explicitly create and pin each fresh test cluster; the automatic-bootstrap scenarios instead start empty volumes through the normal entrypoint without preinitialization. Readiness requires a writable primary and direct live-member probes; cached DCS membership alone is insufficient. Use `pytest tests/unit/ -q` for the harness regression checks. After building the selected PostgreSQL variant from the current runtime source, `--skip-image-build` reuses those images while iterating on tests. The two variants use the same local Compose image names, so run them sequentially and rebuild when switching majors. The package-upgrade and legacy-rollout options select separate baselines: safety-enabled releases require explicit creation, while the legacy fixture intentionally exercises the older auto-bootstrap contract. Both options may be supplied to a full-suite run.
+Recovery scenarios explicitly create and pin each fresh test cluster; the automatic-bootstrap scenarios instead start empty volumes through the normal entrypoint without preinitialization. Readiness requires a writable primary and direct live-member probes; cached DCS membership alone is insufficient. Use `pytest tests/unit/ -q` for the harness regression checks. After building the selected PostgreSQL variant from the current runtime source, `--skip-image-build` reuses those images while iterating on tests. The variants use the same local Compose image names, so run them sequentially and rebuild when switching majors. The package-upgrade and legacy-rollout options select separate baselines: safety-enabled releases require explicit creation, while the legacy fixture intentionally exercises the older auto-bootstrap contract. Both options may be supplied to a full-suite run.
 
 The image audit also runs `tests/runtime/check_patroni_api_timeouts.py` inside each PostgreSQL image. It occupies all five API workers with silent TLS clients or completed TLS connections that never send HTTP, then verifies that normal API requests recover within bounded time. The Go client tests cover repeated cancelled probes against a silent TLS peer and release of discarded transports.
 
@@ -485,9 +494,9 @@ Version 1.5.2 backports Patroni API socket timeouts through `scripts/patch-patro
 
 `bin/etcd` and `bin/etcdctl` are Linux/amd64 **etcd 3.5.35** executables rebuilt from the pinned upstream source with `golang.org/x/net` upgraded to **v0.62.0**, fixing CVE-2026-78661, and OpenTelemetry core/SDK upgraded to **v1.47.0**, fixing CVE-2026-128085. `golang.org/x/crypto` is updated to **v0.59.0** for GO-2026-5932. The existing compatible gRPC instrumentation and exporter versions are retained. See [build provenance and reproduction](bin/ETCD_BUILD.md). `bin/SHA256SUMS` verifies both executables during image builds. Rebuild both binaries and update the checksums together when upgrading; an APT refresh does not update these embedded Go dependencies.
 
-The package-audit workflow checks Go vulnerabilities and builds/scans both PostgreSQL variants and the mock API on pushes and pull requests targeting `development`, or manually on `development`. Fixable high/critical image findings fail the workflow. Dependabot checks Docker, Python, and Actions dependencies weekly. Image publishing uses fresh base images and uncached package installation to pick up Ubuntu security backports, and records the source commit in the `org.opencontainers.image.revision` label.
+The package-audit workflow checks Go vulnerabilities and builds/scans all PostgreSQL variants and the mock API on pushes and pull requests targeting `development`, or manually on `development`. Fixable high/critical image findings fail the workflow. Dependabot checks Docker, Python, and Actions dependencies weekly. Image publishing uses fresh base images and uncached package installation to pick up Ubuntu security backports, and records the source commit in the `org.opencontainers.image.revision` label.
 
-PostgreSQL minor releases are installed from PGDG. Keep major-version migrations separate from package refreshes: PostgreSQL 14 support ends November 12, 2026, and changing an image tag cannot migrate an existing data directory.
+PostgreSQL minor releases are installed from PGDG. PostgreSQL 14 reached upstream end of life on November 12, 2026. Major-version migrations require a data migration separate from package refreshes.
 
 ## Related Projects
 

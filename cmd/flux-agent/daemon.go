@@ -715,24 +715,11 @@ func (control postgresControlData) recoveryPosition() (postgresRecoveryPosition,
 // progress without starting PostgreSQL. This remains available while etcd and
 // Patroni are down during control-plane recovery.
 func readLocalPGControlData() (postgresControlData, error) {
-	// Find pg_controldata across common PostgreSQL versions.
-	candidates := []string{
-		"/usr/lib/postgresql/16/bin/pg_controldata",
-		"/usr/lib/postgresql/15/bin/pg_controldata",
-		"/usr/lib/postgresql/14/bin/pg_controldata",
-		"/usr/lib/postgresql/13/bin/pg_controldata",
+	bin, err := discoverPostgresBinDir()
+	if err != nil {
+		return postgresControlData{}, err
 	}
-	var pgCtl string
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			pgCtl = c
-			break
-		}
-	}
-	if pgCtl == "" {
-		return postgresControlData{}, fmt.Errorf("pg_controldata not found")
-	}
-	out, err := exec.Command(pgCtl, "/var/lib/postgresql/data").Output()
+	out, err := exec.Command(filepath.Join(bin, "pg_controldata"), "/var/lib/postgresql/data").Output()
 	if err != nil {
 		return postgresControlData{}, fmt.Errorf("pg_controldata: %w", err)
 	}

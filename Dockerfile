@@ -32,7 +32,7 @@ ENV PATH="/opt/patroni/bin:${PATH}"
 LABEL org.opencontainers.image.version="${VERSION}" \
       runonflux.postgres.major="${POSTGRES_MAJOR}"
 
-# Install system dependencies, then PostgreSQL from PGDG so 14 and 15 share one Dockerfile.
+# Install system dependencies and the selected PostgreSQL major from PGDG.
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
     curl \
