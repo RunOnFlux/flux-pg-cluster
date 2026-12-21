@@ -399,7 +399,7 @@ func discoverPostgresBinDir() (string, error) {
 			return dir, nil
 		}
 	}
-	for _, major := range []string{"17", "16", "15", "14", "13"} {
+	for _, major := range []string{"18", "17", "16", "15", "14", "13"} {
 		dir := filepath.Join("/usr/lib/postgresql", major, "bin")
 		if _, err := os.Stat(filepath.Join(dir, "postgres")); err == nil {
 			return dir, nil

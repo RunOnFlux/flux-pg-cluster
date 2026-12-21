@@ -37,6 +37,9 @@ jobs:
           - image: pg15
             context: .
             postgres: "15"
+          - image: pg18
+            context: .
+            postgres: "18"
           - image: mock-api
             context: mock-api
             postgres: ""

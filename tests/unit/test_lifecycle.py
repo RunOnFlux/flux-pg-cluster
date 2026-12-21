@@ -13,12 +13,12 @@ def reset_mock_api():
     yield
 
 
-@pytest.mark.parametrize("major", ["14", "15"])
+@pytest.mark.parametrize("major", ["14", "15", "18"])
 @pytest.mark.parametrize("previous_cluster", [False, True])
 def test_creation_uses_selected_variant_without_previous_identity(tmp_path, monkeypatch, major, previous_cluster):
     base = ["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.test.yml"]
-    if major == "15":
-        base += ["-f", "docker-compose.pg15-smoke.yml"]
+    if major != "14":
+        base += ["-f", f"docker-compose.pg{major}-smoke.yml"]
     pin = tmp_path / ".pytest_cache" / "cluster-pin.json"
     command = base + (["-f", str(pin)] if previous_cluster else [])
     calls = []

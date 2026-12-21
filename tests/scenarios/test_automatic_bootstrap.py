@@ -53,7 +53,9 @@ def running_cluster(project_dir, compose_cmd, built_image, docker_client):
         compose_cmd[:] = previous
 
 
-def test_normal_entrypoint_bootstraps_once_and_preserves_data_on_restart(cluster, project_dir, compose_cmd):
+def test_normal_entrypoint_bootstraps_once_and_preserves_data_on_restart(cluster, project_dir, compose_cmd, request):
+    expected_major = int(request.config.getoption("--postgres-major"))
+    assert cluster.exec_sql("SELECT current_setting('server_version_num')::integer / 10000") == [(expected_major,)]
     original = cluster.get_pg_system_id("postgres-node1")
     for name in BASE_NODES:
         assert cluster.get_pg_system_id(name) == original
