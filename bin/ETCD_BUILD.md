@@ -1,13 +1,13 @@
 # Vendored etcd security build
 
 These Linux/amd64 executables are built from upstream etcd **v3.5.35**, commit
-`b0dc93710686bba178c9b6408e545be21d27b2ce`, with Go **1.27.4** and CGO disabled.
+`b0dc93710686bba178c9b6408e545be21d27b2ce`, with Go **1.27.5** and CGO disabled.
 They are locally rebuilt executables, not the unmodified upstream release assets.
-Go 1.27.4 also incorporates the standard-library fix for GO-2026-6859; this
-toolchain-only refresh does not change etcd's protocol or persisted data format.
+Go 1.27.5 addresses GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052
+in the standard library.
 
-`etcd-security.patch` changes `golang.org/x/net` from v0.61.0 to **v0.62.0** in the
-server and etcdctl module manifests/checksums to address **CVE-2026-78661**. It
+`etcd-security.patch` changes `golang.org/x/net` from v0.61.0 to **v0.64.0** in the
+server and etcdctl module manifests/checksums to address **CVE-2026-97044**. It
 does not change the etcd server code, protocol, or data format. Upstream
 v3.5.35 bundles the affected dependency. The version output
 uses Git SHA `b0dc937-flux-security` to identify this patched build.
@@ -15,7 +15,7 @@ uses Git SHA `b0dc937-flux-security` to identify this patched build.
 The same patch upgrades OpenTelemetry core, SDK, metric, and trace packages to
 **v1.47.0** for **CVE-2026-128085**. The OTLP exporters remain at v1.45.0
 and gRPC instrumentation remains at v0.46.0 to preserve the interfaces used by
-etcd 3.5.35. It also upgrades `golang.org/x/crypto` to **v0.59.0**,
+etcd 3.5.35. It also upgrades `golang.org/x/crypto` to **v0.60.0**,
 clearing **GO-2026-5932** from binary/package audits. These dependency updates
 do not change etcd storage or consensus.
 
