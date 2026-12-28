@@ -82,6 +82,20 @@ func TestJoinDiscoveryReloadsTopologyOnEveryAttempt(t *testing.T) {
 	}
 }
 
+func TestJoinDiscoveryReevaluatesCandidateAfterSeedRemoval(t *testing.T) {
+	cfg := recoveryTestConfig()
+	cfg.EtcdJoinMaxRetries = 3
+	attempts := 0
+	_, _, err := tryJoinExistingWithLoader(cfg, nil, nil, false, 60, func(c *config.Config) error {
+		attempts++
+		c.EtcdInitialCluster = "node-192-0-2-11=https://192.0.2.11:12380"
+		return nil
+	})
+	if err == nil || attempts != cfg.EtcdJoinMaxRetries {
+		t.Fatalf("new candidate attempted %d rounds, want %d and no peers: %v", attempts, cfg.EtcdJoinMaxRetries, err)
+	}
+}
+
 func TestJoinDiscoveryRetriesWhenReloadFailsWithNoTopology(t *testing.T) {
 	cfg := recoveryTestConfig()
 	cfg.EtcdJoinRetryDelaySeconds = 0

@@ -10,7 +10,7 @@ git clone --depth 1 --branch v3.5.35 https://github.com/etcd-io/etcd.git "$sourc
 test "$(git -C "$source_dir" rev-parse HEAD)" = "$source_commit"
 git -C "$source_dir" apply --unidiff-zero "$repo_dir/bin/etcd-security.patch"
 
-export GOTOOLCHAIN=go1.27.4 CGO_ENABLED=0 GOOS=linux GOARCH=amd64
+export GOTOOLCHAIN=go1.27.5 CGO_ENABLED=0 GOOS=linux GOARCH=amd64
 for module in server etcdctl; do
   binary=etcdctl
   if [[ "$module" == server ]]; then binary=etcd; fi
@@ -23,4 +23,4 @@ for module in server etcdctl; do
 done
 
 (cd "$repo_dir/bin" && sha256sum etcd etcdctl > SHA256SUMS)
-printf 'Built etcd 3.5.35 with x/net v0.62.0, OpenTelemetry v1.47.0, and x/crypto v0.59.0; retained source at %s\n' "$source_dir"
+printf 'Built etcd 3.5.35 with x/net v0.64.0, OpenTelemetry v1.47.0, and x/crypto v0.60.0; retained source at %s\n' "$source_dir"

@@ -157,6 +157,9 @@ func runEtcdStart(args []string) {
 			// allowed to reach decideBootstrap regardless of node ordering;
 			// decideBootstrap will require unanimous proof that it is the sole
 			// PostgreSQL authority before returning "new".
+			// Discovery reloads cluster_env on every retry. A departed seed may
+			// have been replaced while we were waiting for a peer.
+			isCandidate = cfg.MyName == bootstrapCandidate(cfg.EtcdInitialCluster)
 			if !mayEvaluateBootstrap(isCandidate, cfg.DeadClusterRecovery, dirExists("/var/lib/postgresql/data/global")) {
 				pkglog.Errorf("non-candidate %s could not reach any peer after %d attempts — exiting (supervisor will retry)", cfg.MyName, maxRetries)
 				os.Exit(1)
@@ -329,12 +332,16 @@ func tryJoinExistingWithLoader(cfg *config.Config, sslOpts, otherIPs []string, f
 		if err := loadClusterEnv(cfg); err != nil {
 			pkglog.Warnf("cannot refresh %s for peer discovery: %v", config.ClusterEnvFile, err)
 		} else {
-			otherIPs = otherIPsFromInitialCluster(cfg.EtcdInitialCluster, cfg.MyName)
+			// A reachable former member must still block fresh creation.
+			otherIPs = unionIPs(otherIPsFromInitialCluster(cfg.EtcdInitialCluster, cfg.MyName), candidateIPs(cfg))
 		}
 		delay := time.Duration(cfg.EtcdJoinRetryDelaySeconds) * time.Second
 		peerURL := fmt.Sprintf("%s://%s:%d", cfg.EtcdProtocol(), cfg.MyIP, cfg.HostEtcdPeerPort)
 		pkglog.Infof("peer discovery attempt %d/%d", attempt, maxRetries)
 		for _, ip := range otherIPs {
+			if ip == cfg.MyIP {
+				continue
+			}
 			endpoint := fmt.Sprintf("%s://%s:%d", cfg.EtcdProtocol(), ip, cfg.HostEtcdClientPort)
 			ec := etcdmgr.New(endpoint, sslOpts)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -410,6 +417,14 @@ func tryJoinExistingWithLoader(cfg *config.Config, sslOpts, otherIPs []string, f
 			return "existing", rebuilt, nil
 		}
 
+		// Non-candidates wait at least 60 attempts for the elected seed.
+		// After placement churn we may be that seed ourselves. Finish this
+		// entire probe round and keep the configured minimum discovery window
+		// and anyReachable guard before considering an election.
+		if cfg.EtcdJoinMaxRetries > 0 && attempt >= cfg.EtcdJoinMaxRetries &&
+			cfg.MyName == bootstrapCandidate(cfg.EtcdInitialCluster) {
+			break
+		}
 		if attempt < maxRetries {
 			pkglog.Infof("retrying in %s...", delay)
 			time.Sleep(delay)

@@ -57,7 +57,7 @@ func TestLegacyReplacementRequiresTheClusterCA(t *testing.T) {
 }
 
 func TestReplacementEvidenceAuthenticatesNonceAndRequiresQuorum(t *testing.T) {
-	for _, mode := range []string{"valid", "unsigned", "replayed", "foreign-app", "foreign-id", "foreign-dcs", "missing-proof", "no-quorum", "empty-peer", "partial-peer"} {
+	for _, mode := range []string{"valid", "slow-valid", "unsigned", "replayed", "foreign-app", "foreign-id", "foreign-dcs", "missing-proof", "no-quorum", "empty-peer", "partial-peer"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := bootstrapTestConfig()
 			dir := t.TempDir()
@@ -86,6 +86,10 @@ esac
 				}
 				identity := nodeIdentity{AppName: cfg.AppName, PatroniScope: cfg.PatroniScope, NodeName: "node-127-0-0-1", PostgresSystemIdentifier: testSystemID, Join: &replacementProof{SystemID: testSystemID, DCSID: "abcd", Leader: "node-127-0-0-1"}}
 				switch mode {
+				case "slow-valid":
+					// Still within the server's signed proof window, but beyond
+					// the former two-second deadline shared with etcdctl reads.
+					time.Sleep(2100 * time.Millisecond)
 				case "foreign-app":
 					identity.AppName = "foreign"
 				case "foreign-id":
@@ -113,8 +117,8 @@ esac
 			_, port, _ := net.SplitHostPort(server.Listener.Addr().String())
 			cfg.HostProxyPort, _ = strconv.Atoi(port)
 			ec := etcdmgr.New("http://127.0.0.1:2379", nil)
-			_, err := replacementEvidence(context.Background(), cfg, "127.0.0.1", ec)
-			if (err == nil) != (mode == "valid") {
+			_, err := probeReplacementEvidence(context.Background(), cfg, "127.0.0.1", ec)
+			if (err == nil) != (mode == "valid" || mode == "slow-valid") {
 				t.Fatalf("mode %s: %v", mode, err)
 			}
 			if (mode == "empty-peer" || mode == "partial-peer") && errors.Is(err, errConflictingReplacement) {
@@ -182,6 +186,42 @@ func TestReplacementLearningPreservesPartialOrConflictingState(t *testing.T) {
 				t.Fatal("existing identity changed")
 			}
 		})
+	}
+}
+
+func TestReplacementProbesOverlapAndRequireSeed(t *testing.T) {
+	proof := replacementProof{SystemID: testSystemID, DCSID: "abcd", Leader: "node-10-0-0-1"}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	started := make(chan struct{})
+	got, err := collectReplacementEvidence(ctx, []string{"seed", "departed"}, func(ctx context.Context, ip string) (replacementProof, error) {
+		if ip == "departed" {
+			close(started)
+			return replacementProof{}, context.DeadlineExceeded
+		}
+		select {
+		case <-started:
+			return proof, nil
+		case <-ctx.Done():
+			return replacementProof{}, ctx.Err()
+		}
+	})
+	if err != nil || got != proof {
+		t.Fatalf("concurrent seed probe failed: %v", err)
+	}
+	for _, mode := range []string{"missing-seed", "conflict"} {
+		_, err := collectReplacementEvidence(ctx, []string{"seed", "other"}, func(ctx context.Context, ip string) (replacementProof, error) {
+			if mode == "missing-seed" && ip == "seed" {
+				return replacementProof{}, context.DeadlineExceeded
+			}
+			if mode == "conflict" && ip == "other" {
+				return replacementProof{}, errConflictingReplacement
+			}
+			return proof, nil
+		})
+		if err == nil {
+			t.Fatalf("accepted %s", mode)
+		}
 	}
 }
 

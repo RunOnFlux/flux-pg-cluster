@@ -65,6 +65,43 @@ func TestPinnedIdentityFailsClosedForBlankConflictingAndCorruptVolumes(t *testin
 	}
 }
 
+func TestFreshElectionAfterSeedRemoval(t *testing.T) {
+	cfg := bootstrapTestConfig()
+	pg, etcd := t.TempDir(), t.TempDir()
+	stale := []string{"89.110.120.66", "92.64.108.206", "92.64.108.207", "92.70.198.124", "92.70.198.125"}
+	current := []string{"92.64.108.207", "92.70.198.124", "92.70.198.121"}
+	cfg.MyIP = current[0]
+	cfg.MyName = nodeNameFromIP(cfg.MyIP)
+	cfg.EtcdHosts, _, cfg.EtcdInitialCluster = buildEtcdTopology(cfg, stale)
+	old := cfg.EtcdInitialCluster
+	if got := freshElectionTopology(cfg, current[:2], 3, old, pg, etcd); got != old {
+		t.Fatal("incomplete placement changed election")
+	}
+	cfg.EtcdInitialCluster = freshElectionTopology(cfg, current, 3, old, pg, etcd)
+	if bootstrapCandidate(cfg.EtcdInitialCluster) != cfg.MyName || !containsString(candidateIPs(cfg), stale[0]) {
+		t.Fatal("must elect a live node while retaining the former seed for discovery")
+	}
+	if len(membershipNames(cfg.EtcdInitialCluster)) != 3 {
+		t.Fatal("expected exactly the three current placements")
+	}
+	for _, dir := range []string{pg, etcd} {
+		path := filepath.Join(dir, "partial")
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := freshElectionTopology(cfg, current, 3, old, pg, etcd); got != old {
+			t.Fatal("surviving state changed the election")
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg.ExpectedSystemID = testSystemID
+	if got := freshElectionTopology(cfg, current, 3, old, pg, etcd); got != old {
+		t.Fatal("pinned identity lost historical membership")
+	}
+}
+
 func TestDiscoveryRemembersOmittedMembersAndSelf(t *testing.T) {
 	cfg := bootstrapTestConfig()
 	dir := t.TempDir()
