@@ -93,11 +93,19 @@ func runReconcile(cfg *config.Config, fc *fluxapi.Client, sslOpts []string,
 	stable, stableCount := updateStateTracker(stateTrackFile, desiredSignature, cfg.DesiredStateStabilityCycles)
 	pkglog.Infof("desired IPs (%d): %v — stable=%v (%d/%d)", len(desiredIPs), desiredIPs, stable, stableCount, cfg.DesiredStateStabilityCycles)
 
-	// Always update cluster_env and patroni.yml with the latest peer list from
-	// Flux API, regardless of stability or etcd health. This ensures a node
-	// that starts while the list is in flux (or while etcd is down) always has
-	// the correct ETCD_INITIAL_CLUSTER / etcd hosts on its next etcd restart.
-	if err := updateClusterEnv(cfg, desiredIPs); err != nil {
+	// Discovery remembers old addresses. An empty deployment needs a separate
+	// election view or a departed seed can win every election.
+	declared := 0
+	if stable && len(desiredIPs) > 0 && (cfg.AutoBootstrapIfFresh || cfg.AllowNewClusterBootstrap) &&
+		cfg.ExpectedSystemID == "" && directoryIsEmpty(postgresDataDir) && etcdDataDirectoryIsFresh("/var/lib/etcd") {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		count, err := fc.InstanceCount(ctx, cfg.AppName)
+		cancel()
+		if err == nil {
+			declared = count
+		}
+	}
+	if err := updateClusterEnv(cfg, desiredIPs, declared); err != nil {
 		pkglog.Errorf("membership update blocked: %v", err)
 		return
 	}
@@ -184,7 +192,7 @@ func runReconcile(cfg *config.Config, fc *fluxapi.Client, sslOpts []string,
 	// Preserve committed peers even when the initial Flux view was incomplete
 	// during migration from a release without durable membership history.
 	known := unionIPs(candidateIPs(cfg), membersIPs(members, cfg.HostEtcdClientPort))
-	if err := updateClusterEnv(cfg, known); err != nil {
+	if err := updateClusterEnv(cfg, known, 0); err != nil {
 		pkglog.Errorf("remember committed membership: %v", err)
 		return
 	}
@@ -857,7 +865,7 @@ func markEtcdRestart() {
 
 // updateClusterEnv keeps /etc/cluster_env and patroni.yml in sync with the
 // desired IPs so a Patroni restart picks up the right hosts.
-func updateClusterEnv(cfg *config.Config, desiredIPs []string) error {
+func updateClusterEnv(cfg *config.Config, desiredIPs []string, declared int) error {
 	previousIdentity := cfg.ExpectedSystemID
 	// Another process may have authenticated an empty replacement since this
 	// daemon started. Never overwrite its learned identity with our old snapshot.
@@ -869,6 +877,9 @@ func updateClusterEnv(cfg *config.Config, desiredIPs []string) error {
 		return err
 	}
 	newHosts, newPatroniHosts, newInitial := buildEtcdTopology(cfg, ips)
+	if declared > 0 {
+		newInitial = freshElectionTopology(cfg, desiredIPs, declared, newInitial, postgresDataDir, "/var/lib/etcd")
+	}
 	if newInitial == cfg.EtcdInitialCluster && newHosts == cfg.EtcdHosts && newPatroniHosts == cfg.PatroniEtcdHosts && cfg.ExpectedSystemID == previousIdentity {
 		return nil
 	}
@@ -880,6 +891,20 @@ func updateClusterEnv(cfg *config.Config, desiredIPs []string) error {
 	}
 	updatePatroniYAMLHosts("/etc/patroni/patroni.yml", newPatroniHosts)
 	return nil
+}
+
+// Preserve all discovery endpoints for joins and conflict detection. Only
+// empty nodes may elect from the complete, stable placement. Creation still
+// requires repeated Flux checks and unanimous signed empty-state evidence.
+func freshElectionTopology(cfg *config.Config, desired []string, declared int, initial, pgDir, etcdDir string) string {
+	view := unionIPs(desired)
+	if len(view) != declared || len(desired) != declared || !containsString(view, cfg.MyIP) ||
+		cfg.ExpectedSystemID != "" || cfg.ClusterSeedIPs != "" || cfg.RetiredClusterIPs != "" ||
+		!directoryIsEmpty(pgDir) || !etcdDataDirectoryIsFresh(etcdDir) {
+		return initial
+	}
+	_, _, current := buildEtcdTopology(cfg, view)
+	return current
 }
 
 func updatePatroniYAMLHosts(path, hosts string) {

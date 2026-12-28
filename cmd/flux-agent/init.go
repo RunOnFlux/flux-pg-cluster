@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -186,19 +187,28 @@ func discoverMyIP(cfg *config.Config) (string, error) {
 		return "", errors.New("no IP discovered (local testing mode)")
 	}
 
-	// Production: query external echo services
+	// A host with multiple Flux nodes can route outbound traffic through a
+	// different public IP. Prefer the node's advertised address over egress.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	info := getFluxHostInfo(ctx)
+	cancel()
+	if info.IP != "" {
+		return info.IP, nil
+	}
+	pkglog.Warnf("Flux hostinfo IP unavailable; falling back to external IP discovery")
 	for _, url := range []string{"http://ifconfig.me", "http://ipinfo.io/ip"} {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		resp, err := http.DefaultClient.Do(req)
-		cancel()
 		if err != nil {
+			cancel()
 			continue
 		}
-		body, _ := io.ReadAll(resp.Body)
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 128))
 		resp.Body.Close()
+		cancel()
 		ip := strings.TrimSpace(string(body))
-		if net.ParseIP(ip) != nil {
+		if readErr == nil && resp.StatusCode == http.StatusOK && net.ParseIP(ip).To4() != nil {
 			return ip, nil
 		}
 	}
@@ -289,25 +299,42 @@ func discoverHostInfoAppName(ctx context.Context, initialDelay, maxDelay time.Du
 
 // tryGetHostInfoAppName performs one Flux node hostinfo request.
 func tryGetHostInfoAppName(ctx context.Context) string {
+	return getFluxHostInfo(ctx).AppName
+}
+
+type fluxHostInfo struct {
+	AppName string `json:"appName"`
+	IP      string `json:"ip"`
+}
+
+func getFluxHostInfo(ctx context.Context) fluxHostInfo {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://fluxnode.service:16101/hostinfo", nil)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return ""
+		return fluxHostInfo{}
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	// crude parse: look for "appName":"VAL"
-	s := string(body)
-	idx := strings.Index(s, `"appName":"`)
-	if idx < 0 {
-		return ""
+	if resp.StatusCode != http.StatusOK {
+		return fluxHostInfo{}
 	}
-	rest := s[idx+len(`"appName":"`):]
-	end := strings.Index(rest, `"`)
-	if end <= 0 {
-		return ""
+	return parseFluxHostInfo(resp.Body)
+}
+
+func parseFluxHostInfo(body io.Reader) fluxHostInfo {
+	var reply struct {
+		Status string       `json:"status"`
+		Data   fluxHostInfo `json:"data"`
 	}
-	return rest[:end]
+	if err := json.NewDecoder(io.LimitReader(body, 64<<10)).Decode(&reply); err != nil || reply.Status != "success" {
+		return fluxHostInfo{}
+	}
+	ip := net.ParseIP(reply.Data.IP)
+	if ip.To4() == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		reply.Data.IP = ""
+	} else {
+		reply.Data.IP = ip.To4().String()
+	}
+	return reply.Data
 }
 
 func discoverClusterIPs(cfg *config.Config) ([]string, error) {

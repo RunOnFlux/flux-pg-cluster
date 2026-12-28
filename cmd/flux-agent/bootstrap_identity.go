@@ -219,7 +219,7 @@ func writeIdentityResponse(w http.ResponseWriter, cfg *config.Config, r *http.Re
 		}
 	}
 	if r.Header.Get("X-Flux-Join-Probe") == "1" {
-		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), joinProofTimeout)
 		identity.Join = localReplacementProof(ctx, cfg, identity)
 		cancel()
 	}
@@ -252,7 +252,11 @@ func probePeerIdentityWithJoin(ctx context.Context, cfg *config.Config, ip strin
 	}
 	nonce := hex.EncodeToString(nonceBytes[:])
 	req.Header.Set("X-Flux-Probe-Nonce", nonce)
-	client := &http.Client{Timeout: time.Duration(cfg.BootstrapPeerProbeTimeout) * time.Second}
+	timeout := time.Duration(cfg.BootstrapPeerProbeTimeout) * time.Second
+	if join {
+		timeout = max(timeout, joinProofTimeout+time.Second)
+	}
+	client := &http.Client{Timeout: timeout}
 	resp, err := client.Do(req)
 	if err == nil {
 		defer resp.Body.Close()
